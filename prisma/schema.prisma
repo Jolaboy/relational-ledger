@@ -1,0 +1,41 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model MerchantAccount {
+  id           String        @id @default(uuid())
+  legalName    String
+  ledgerBalance Decimal      @default(0.00) @db.Decimal(18, 4)
+  createdAt    DateTime      @default(now())
+  transactions Transaction[]
+
+  @@index([legalName]) // Optimized search query vector indexing
+}
+
+model Transaction {
+  id          String          @id @default(uuid())
+  merchantId  String
+  amount      Decimal         @db.Decimal(18, 4)
+  direction   FlowDirection
+  status      ExecutionStatus @default(PENDING)
+  completedAt DateTime?
+  merchant    MerchantAccount @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, status]) // Compound composite index for clean multi-table joins
+}
+
+enum FlowDirection {
+  CREDIT
+  DEBIT
+}
+
+enum ExecutionStatus {
+  PENDING
+  SETTLED
+  REJECTED
+}
