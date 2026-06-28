@@ -1,32 +1,66 @@
-datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
-}
+// ============================================================================
+// E-Commerce Transaction Engine & Analytical Ledger
+// ----------------------------------------------------------------------------
+// Strict, ACID-compliant relational topology modeled with Prisma ORM.
+//   • PostgreSQL  — OLTP system of record (18,4 decimal monetary precision)
+//   • PgBouncer   — transaction-mode connection pooling (DATABASE_URL)
+//   • Direct URL  — bypasses the pooler for zero-downtime safe migrations
+//   • pgvector    — semantic / vector search over merchant records
+//   • Read-replica routing & Redis/ClickHouse fan-out live in the runtime layer
+// ============================================================================
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
+datasource db {
+  provider = "postgresql"
+
+  // Connection URLs live in prisma.config.ts (Prisma 7):
+  //   • DATABASE_URL — pooled PgBouncer connection (passed to the client adapter)
+  //   • DIRECT_URL   — direct connection for zero-downtime safe migrations
+  //
+  // pgvector powers the vector-semantics search engine over merchant records.
+  extensions = [vector]
+}
+
+// ----------------------------------------------------------------------------
+// Merchant account — owner of ledger postings.
+// ----------------------------------------------------------------------------
 model MerchantAccount {
-  id           String        @id @default(uuid())
-  legalName    String
-  ledgerBalance Decimal      @default(0.00) @db.Decimal(18, 4)
-  createdAt    DateTime      @default(now())
-  transactions Transaction[]
+  id            String        @id @default(uuid()) @db.Uuid
+  legalName     String
+  ledgerBalance Decimal       @default(0.00) @db.Decimal(18, 4)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  transactions  Transaction[]
 
-  @@index([legalName]) // Optimized search query vector indexing
+  // Semantic search embedding (pgvector). Indexed at the SQL layer (ivfflat/hnsw).
+  embedding Unsupported("vector(1536)")?
+
+  @@index([legalName]) // Search query vector indexing for merchant lookups
+  @@index([createdAt]) // Time-series range scans
+  @@map("merchant_account")
 }
 
+// ----------------------------------------------------------------------------
+// Transaction — append-only ledger posting.
+// ----------------------------------------------------------------------------
 model Transaction {
-  id          String          @id @default(uuid())
-  merchantId  String
+  id          String          @id @default(uuid()) @db.Uuid
+  merchantId  String          @db.Uuid
   amount      Decimal         @db.Decimal(18, 4)
   direction   FlowDirection
   status      ExecutionStatus @default(PENDING)
+  createdAt   DateTime        @default(now())
   completedAt DateTime?
   merchant    MerchantAccount @relation(fields: [merchantId], references: [id], onDelete: Cascade)
 
-  @@index([merchantId, status]) // Compound composite index for clean multi-table joins
+  @@index([merchantId, status])  // Compound composite index for clean multi-table joins
+  @@index([status, completedAt]) // Settlement reporting routed to read-replicas
+  @@index([createdAt])           // Append-only ledger ordering / analytical export
+  @@map("transaction")
 }
 
 enum FlowDirection {

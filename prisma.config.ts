@@ -9,6 +9,11 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // The runtime PrismaClient connects via the `pg` driver adapter using the
+    // pooled PgBouncer DATABASE_URL. This `url` is consumed only by the Prisma
+    // CLI / migration engine, so it must be the DIRECT (non-pooled) connection
+    // to keep migrations session-safe and zero-downtime. Falls back to
+    // DATABASE_URL if a dedicated direct URL is not configured.
+    url: process.env["DIRECT_URL"] ?? process.env["DATABASE_URL"],
   },
 });
